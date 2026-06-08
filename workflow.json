@@ -1,0 +1,291 @@
+{
+    "definition": {
+        "metadata": {
+            "notes": {}
+        },
+        "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+        "contentVersion": "1.0.0.0",
+        "triggers": {
+            "When_a_file_is_added_or_modified": {
+                "type": "ApiConnection",
+                "inputs": {
+                    "host": {
+                        "connection": {
+                            "name": "@parameters('$connections')['sftpwithssh']['connectionId']"
+                        }
+                    },
+                    "method": "get",
+                    "path": "/datasets/default/triggers/onupdatedfile",
+                    "queries": {
+                        "folderId": "6e202211-2856-4d17-9ded-5beb8b8626b0",
+                        "includeFileContent": true,
+                        "inferContentType": false,
+                        "queryParametersSingleEncoded": true
+                    }
+                },
+                "recurrence": {
+                    "interval": 1,
+                    "frequency": "Minute"
+                },
+                "metadata": {
+                    "6e202211-2856-4d17-9ded-5beb8b8626b0": "/"
+                }
+            }
+        },
+        "actions": {
+            "Get_entities_(V2)": {
+                "type": "ApiConnection",
+                "inputs": {
+                    "host": {
+                        "connection": {
+                            "name": "@parameters('$connections')['azuretables']['connectionId']"
+                        }
+                    },
+                    "method": "get",
+                    "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent('AccountNameFromSettings'))}/tables/@{encodeURIComponent('processedfiles')}/entities",
+                    "queries": {
+                        "$filter": "FileName eq '@{triggerOutputs()?['headers']?['x-ms-file-name']}'"
+                    }
+                },
+                "runAfter": {
+                    "Condition_1": [
+                        "Succeeded"
+                    ]
+                }
+            },
+            "Condition": {
+                "type": "If",
+                "expression": {
+                    "and": [
+                        {
+                            "equals": [
+                                "@length(body('Get_entities_(V2)')?['value'])",
+                                0
+                            ]
+                        }
+                    ]
+                },
+                "actions": {
+                    "HTTP": {
+                        "type": "Http",
+                        "inputs": {
+                            "uri": "https://management.azure.com/subscriptions/c8bd0c39-1a55-4dd1-8c32-9eecc84d9005/resourceGroups/rg-test-centalus/providers/Microsoft.DataFactory/factories/currency-adf/pipelines/pl_poc_file_trigger/createRun?api-version=2018-06-01",
+                            "method": "POST",
+                            "headers": {
+                                "Content-Type": "application/json"
+                            },
+                            "body": {
+                                "finame": "TXU",
+                                "filename": "@{triggerOutputs()?['headers']?['x-ms-file-name']}",
+                                "folderPath": "@{triggerOutputs()?['headers']?['x-ms-file-path']}",
+                                "filesize": "@{outputs('Get_file_metadata_using_path')?['body']?['Size']}",
+                                "CreatedDate": "@{triggerOutputs()?['headers']?['Date']}",
+                                "ModifiedDate": "@{triggerOutputs()?['headers']?['Date']}",
+                                "CorrelationId": "@{guid()}"
+                            },
+                            "authentication": {
+                                "type": "ManagedServiceIdentity",
+                                "audience": "https://management.azure.com/"
+                            }
+                        },
+                        "runtimeConfiguration": {
+                            "contentTransfer": {
+                                "transferMode": "Chunked"
+                            }
+                        }
+                    },
+                    "Insert_Entity_(V2)": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azuretables']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "PartitionKey": "TXU",
+                                "RowKey": "@{concat(triggerOutputs()?['headers']?['x-ms-file-name'], '_', outputs('Get_file_metadata_using_path')?['body']?['Size'])}",
+                                "FileName": "@{triggerOutputs()?['headers']?['x-ms-file-name']}",
+                                "FilePath": "@{triggerOutputs()?['headers']?['x-ms-file-path']}",
+                                "FileSize": "@{outputs('Get_file_metadata_using_path')?['body']?['Size']}",
+                                "ArrivalTime": "@{triggerOutputs()?['headers']?['Date']}",
+                                "TriggerTime": "@{utcNow()}",
+                                "AdfRunId": "@{body('HTTP')?['runId']}",
+                                "Status": "Triggered",
+                                "FailureReason": ""
+                            },
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent('AccountNameFromSettings'))}/tables/@{encodeURIComponent('processedfiles')}/entities"
+                        },
+                        "runAfter": {
+                            "HTTP": [
+                                "Succeeded"
+                            ]
+                        }
+                    },
+                    "Insert_Entity_(V2)_1": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azuretables-1']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "PartitionKey": "TXU",
+                                "RowKey": "@{concat(triggerOutputs()?['headers']?['x-ms-file-name'], '_FAILED_', utcNow())}",
+                                "FileName": "@{triggerOutputs()?['headers']?['x-ms-file-name']}",
+                                "FilePath": "@{triggerOutputs()?['headers']?['x-ms-file-path']}",
+                                "ArrivalTime": "@{triggerOutputs()?['headers']?['Date']}",
+                                "TriggerTime": "@{utcNow()}",
+                                "AdfRunId": "",
+                                "Status": "Failed",
+                                "FailureReason": "@{string(body('HTTP'))}"
+                            },
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent('AccountNameFromSettings'))}/tables/@{encodeURIComponent('processedfiles')}/entities"
+                        },
+                        "runAfter": {
+                            "HTTP": [
+                                "Failed"
+                            ]
+                        }
+                    }
+                },
+                "else": {
+                    "actions": {}
+                },
+                "runAfter": {
+                    "Get_entities_(V2)": [
+                        "Succeeded"
+                    ]
+                }
+            },
+            "Delay": {
+                "type": "Wait",
+                "inputs": {
+                    "interval": {
+                        "count": 30,
+                        "unit": "Second"
+                    }
+                },
+                "runAfter": {
+                    "Get_file_metadata_using_path_1": [
+                        "Succeeded"
+                    ]
+                }
+            },
+            "Get_file_metadata_using_path": {
+                "type": "ApiConnection",
+                "inputs": {
+                    "host": {
+                        "connection": {
+                            "name": "@parameters('$connections')['sftpwithssh-1']['connectionId']"
+                        }
+                    },
+                    "method": "get",
+                    "path": "/datasets/default/GetFileByPath",
+                    "queries": {
+                        "path": "@triggerOutputs()?['headers']?['x-ms-file-path']",
+                        "queryParametersSingleEncoded": true
+                    }
+                },
+                "runAfter": {
+                    "Delay": [
+                        "Succeeded"
+                    ]
+                }
+            },
+            "Condition_1": {
+                "type": "If",
+                "expression": {
+                    "and": [
+                        {
+                            "equals": [
+                                "@outputs('Get_file_metadata_using_path_1')?['body']?['Size']",
+                                "@outputs('Get_file_metadata_using_path')?['body']?['Size']"
+                            ]
+                        }
+                    ]
+                },
+                "actions": {},
+                "else": {
+                    "actions": {
+                        "Terminate": {
+                            "type": "Terminate",
+                            "inputs": {
+                                "runStatus": "Cancelled"
+                            }
+                        }
+                    }
+                },
+                "runAfter": {
+                    "Get_file_metadata_using_path": [
+                        "Succeeded"
+                    ]
+                }
+            },
+            "Get_file_metadata_using_path_1": {
+                "type": "ApiConnection",
+                "inputs": {
+                    "host": {
+                        "connection": {
+                            "name": "@parameters('$connections')['sftpwithssh-2']['connectionId']"
+                        }
+                    },
+                    "method": "get",
+                    "path": "/datasets/default/GetFileByPath",
+                    "queries": {
+                        "path": "@triggerOutputs()?['headers']?['x-ms-file-path']",
+                        "queryParametersSingleEncoded": true
+                    }
+                },
+                "runAfter": {}
+            }
+        },
+        "outputs": {},
+        "parameters": {
+            "$connections": {
+                "type": "Object",
+                "defaultValue": {}
+            }
+        }
+    },
+    "parameters": {
+        "$connections": {
+            "type": "Object",
+            "value": {
+                "sftpwithssh": {
+                    "id": "/subscriptions/c8bd0c39-1a55-4dd1-8c32-9eecc84d9005/providers/Microsoft.Web/locations/centralus/managedApis/sftpwithssh",
+                    "connectionId": "/subscriptions/c8bd0c39-1a55-4dd1-8c32-9eecc84d9005/resourceGroups/rg-test-centalus/providers/Microsoft.Web/connections/sftpwithssh",
+                    "connectionName": "sftpwithssh",
+                    "connectionProperties": {}
+                },
+                "azuretables": {
+                    "id": "/subscriptions/c8bd0c39-1a55-4dd1-8c32-9eecc84d9005/providers/Microsoft.Web/locations/centralus/managedApis/azuretables",
+                    "connectionId": "/subscriptions/c8bd0c39-1a55-4dd1-8c32-9eecc84d9005/resourceGroups/rg-test-centalus/providers/Microsoft.Web/connections/azuretables",
+                    "connectionName": "azuretables",
+                    "connectionProperties": {}
+                },
+                "azuretables-1": {
+                    "id": "/subscriptions/c8bd0c39-1a55-4dd1-8c32-9eecc84d9005/providers/Microsoft.Web/locations/centralus/managedApis/azuretables",
+                    "connectionId": "/subscriptions/c8bd0c39-1a55-4dd1-8c32-9eecc84d9005/resourceGroups/rg-test-centalus/providers/Microsoft.Web/connections/azuretables",
+                    "connectionName": "azuretables",
+                    "connectionProperties": {}
+                },
+                "sftpwithssh-1": {
+                    "id": "/subscriptions/c8bd0c39-1a55-4dd1-8c32-9eecc84d9005/providers/Microsoft.Web/locations/centralus/managedApis/sftpwithssh",
+                    "connectionId": "/subscriptions/c8bd0c39-1a55-4dd1-8c32-9eecc84d9005/resourceGroups/rg-test-centalus/providers/Microsoft.Web/connections/sftpwithssh",
+                    "connectionName": "sftpwithssh",
+                    "connectionProperties": {}
+                },
+                "sftpwithssh-2": {
+                    "id": "/subscriptions/c8bd0c39-1a55-4dd1-8c32-9eecc84d9005/providers/Microsoft.Web/locations/centralus/managedApis/sftpwithssh",
+                    "connectionId": "/subscriptions/c8bd0c39-1a55-4dd1-8c32-9eecc84d9005/resourceGroups/rg-test-centalus/providers/Microsoft.Web/connections/sftpwithssh",
+                    "connectionName": "sftpwithssh",
+                    "connectionProperties": {}
+                }
+            }
+        }
+    }
+}
